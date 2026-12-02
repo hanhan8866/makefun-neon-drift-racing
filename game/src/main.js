@@ -78,7 +78,11 @@ function runGame() {
   function startRace() {
     startCountdown(race);
     screen = SCREEN_COUNTDOWN;
-    lastBeep = 0;
+    // The "3" beep sounds here, at the moment the 3 appears; the 2 and 1 beeps
+    // come from stepRace as the countdown crosses 2 and 1, so display and sound
+    // stay in sync. (lastBeep guards against a duplicate.)
+    lastBeep = 3;
+    audio.countBeep(false);
     announce('Countdown. Three, two, one, go.');
   }
 
@@ -144,6 +148,11 @@ function runGame() {
         accumulator -= STEP;
         if (race.phase === PHASE_FINISHED) break;
       }
+      // The countdown ends inside the race, but the screen is ours: once the race
+      // is actually running this is the PLAY screen. Without this the screen stayed
+      // COUNTDOWN forever, so P (and auto-pause on tab switch) — which only work
+      // on PLAY — could never trigger.
+      if (race.phase === PHASE_RACE && screen === SCREEN_COUNTDOWN) screen = SCREEN_PLAY;
       if (race.phase === PHASE_FINISHED && screen !== SCREEN_FINISHED) finishRace();
     } else {
       accumulator = 0;
