@@ -326,11 +326,24 @@ export function createRenderer(canvas, track, random) {
   }
 
   function drawHUD(race, screen, best) {
-    const W = canvas.width;
-    const H = canvas.height;
+    // Narrow windows (e.g. 480 px): draw the HUD in a virtual 760 px-wide space
+    // scaled down, so panels and text never overlap or overflow. At >= 760 px
+    // the scale is 1 and nothing changes.
+    const u = Math.min(1, canvas.width / 760);
+    ctx.save();
+    ctx.scale(u, u);
+    const W = canvas.width / u;
+    const H = canvas.height / u;
     const player = race.player;
     const place = positions(race).get(player);
-    const kmh = Math.round(Math.abs(player.speed) * KMH_PER_PXS);
+    // On the finish screen the car has stopped: show 0, and the final lap time
+    // instead of a clock that kept running while rivals finished. (The old code
+    // froze the speedometer at the finish speed while LAP TIME kept ticking.)
+    const finished = screen === SCREEN_FINISHED;
+    const kmh = finished ? 0 : Math.round(Math.abs(player.speed) * KMH_PER_PXS);
+    const lapTimeShown = finished
+      ? (race.lapTimes.length > 0 ? race.lapTimes[race.lapTimes.length - 1] : race.bestLap)
+      : (race.raceTime - race.lapStartTime);
     ctx.textBaseline = 'alphabetic';
     // Top-left: lap + times.
     panel(18, 16, 250, 132);
@@ -343,7 +356,7 @@ export function createRenderer(canvas, track, random) {
     ctx.fillText(`LAP ${Math.min(player.lap, TOTAL_LAPS)}/${TOTAL_LAPS}`, 34, 84);
     ctx.fillStyle = '#c8d2de';
     ctx.font = '600 16px system-ui, sans-serif';
-    ctx.fillText(`LAP TIME  ${formatTime(race.raceTime - race.lapStartTime)}`, 34, 110);
+    ctx.fillText(`LAP TIME  ${formatTime(lapTimeShown)}`, 34, 110);
     const bestShown = race.bestLap || best;
     ctx.fillText(`BEST LAP  ${bestShown > 0 ? formatTime(bestShown) : '--:--.--'}`, 34, 134);
     // Top-right: position + minimap.
@@ -389,15 +402,34 @@ export function createRenderer(canvas, track, random) {
     ctx.font = '600 13px system-ui, sans-serif';
     ctx.textAlign = 'left';
     ctx.fillText('BOOST — SHIFT', W - 252, H - 48);
-    // Bottom-left: controls.
-    ctx.fillStyle = 'rgba(200, 210, 222, 0.85)';
+    // Bottom-left: controls, on a dark pill so the track underneath never eats
+    // the text (the old 0.85-alpha bare text washed out over bright asphalt).
+    const hint = 'WASD / ARROWS drive · SPACE brake · SHIFT boost · P pause · M sound';
     ctx.font = '600 14px system-ui, sans-serif';
+    const hintW = ctx.measureText(hint).width;
+    ctx.fillStyle = 'rgba(10, 14, 22, 0.72)';
+    roundRect(ctx, 12, H - 38, hintW + 20, 26, 8);
+    ctx.fill();
+    ctx.fillStyle = '#e8ecf1';
     ctx.textAlign = 'left';
-    ctx.fillText('WASD / ARROWS drive · SPACE brake · SHIFT boost · P pause · M sound', 18, H - 22);
+    ctx.fillText(hint, 22, H - 20);
+    // Stuck against the wall at crawl speed: tell the player how to get out.
+    // Drawn above the speedometer panel's top edge (H - 128), not at H - 64:
+    // centred at W / 2 the text is ~290 px wide, so at narrow widths it ran
+    // into the panel (at 480 px the panel starts at W - 268 = 492, the text
+    // reached ~525). At H - 150 it clears the panel at every width.
+    if (race.phase === 'race' && player.wallHit && player.speed < 40) {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#ffcf3d';
+      ctx.font = '700 22px system-ui, sans-serif';
+      ctx.fillText('STUCK? Hold S to reverse out', W / 2, H - 150);
+    }
     // Centre messages.
     if (race.phase === 'countdown') {
-      // Countdown runs 3.6 s so the first "3" is visible for a full beat.
-      const n = Math.ceil(race.countdown - 0.6);
+      // Countdown is 3 s; the shown number is its ceiling, so it changes exactly
+      // when the beep for the next number sounds, and GO! appears at 0 — the old
+      // code subtracted 0.6 s, so GO! showed 0.6 s early and beeps lagged 0.6 s.
+      const n = Math.ceil(race.countdown);
       ctx.textAlign = 'center';
       ctx.fillStyle = n <= 1 ? '#7dff5e' : '#ffffff';
       ctx.font = '800 120px system-ui, sans-serif';
@@ -421,11 +453,15 @@ export function createRenderer(canvas, track, random) {
       ctx.font = '600 20px system-ui, sans-serif';
       ctx.fillText('Press P to resume', W / 2, H / 2 + 44);
     }
+    ctx.restore();
   }
 
   function drawTitle(race, best) {
-    const W = canvas.width;
-    const H = canvas.height;
+    const u = Math.min(1, canvas.width / 760);
+    ctx.save();
+    ctx.scale(u, u);
+    const W = canvas.width / u;
+    const H = canvas.height / u;
     const g = ctx.createLinearGradient(0, 0, 0, H);
     g.addColorStop(0, 'rgba(6, 10, 18, 0.25)');
     g.addColorStop(1, 'rgba(6, 10, 18, 0.82)');
@@ -454,11 +490,15 @@ export function createRenderer(canvas, track, random) {
     ctx.font = '600 17px system-ui, sans-serif';
     ctx.fillText('WASD / arrows — drive · SPACE — brake / reverse · SHIFT — boost · P — pause · M — sound', W / 2, H / 2 + 192);
     if (best > 0) ctx.fillText(`Best lap: ${formatTime(best)}`, W / 2, H / 2 + 222);
+    ctx.restore();
   }
 
   function drawFinished(race) {
-    const W = canvas.width;
-    const H = canvas.height;
+    const u = Math.min(1, canvas.width / 760);
+    ctx.save();
+    ctx.scale(u, u);
+    const W = canvas.width / u;
+    const H = canvas.height / u;
     ctx.fillStyle = 'rgba(6, 10, 18, 0.72)';
     ctx.fillRect(0, 0, W, H);
     ctx.textAlign = 'center';
@@ -493,6 +533,7 @@ export function createRenderer(canvas, track, random) {
     ctx.font = '600 18px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(`Best lap ${formatTime(race.bestLap)}  ·  Press ENTER to race again`, W / 2, top + race.results.length * rowH + 34);
+    ctx.restore();
   }
 
   return {
