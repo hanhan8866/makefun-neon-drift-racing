@@ -13,7 +13,9 @@ export function createInput(canvas) {
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(event.key)) event.preventDefault();
     if (event.repeat) return;
     keys.add(event.key.toLowerCase());
-    if (event.key === 'Enter' || event.key === ' ') actions |= ACTION_CONFIRM;
+    // Enter (or a click) confirms on menus. Space is brake/reverse while racing
+    // and must NOT restart from the finish screen — it used to, instantly.
+    if (event.key === 'Enter') actions |= ACTION_CONFIRM;
     if (event.key.toLowerCase() === 'p' || event.key === 'Escape') actions |= ACTION_PAUSE;
     if (event.key.toLowerCase() === 'm') actions |= ACTION_MUTE;
   }
