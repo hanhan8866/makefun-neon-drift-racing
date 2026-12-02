@@ -29,8 +29,9 @@ export const CAR = {
   steerRate: 2.55,
   /** Lateral grip on tarmac (1/s): how fast sideways slide is scrubbed off. */
   gripRoad: 9,
-  /** Lateral grip while drifting hard. */
-  gripDrift: 3.2,
+  /** Lateral grip while drifting hard. Higher than the old 3.2: the slide stays
+   *  controllable instead of throwing the car into the wall. */
+  gripDrift: 5,
   /** Lateral grip on grass / runoff. */
   gripGrass: 5,
 };
