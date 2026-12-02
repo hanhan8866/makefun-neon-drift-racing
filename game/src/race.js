@@ -24,6 +24,7 @@ export function createRace(track, racers) {
     bestLap: 0,
     message: '',
     messageTime: 0,
+    wrongWayTime: 0,
     results: [],
     skidMarks: [],
     particles: [],
@@ -36,11 +37,13 @@ export function createRace(track, racers) {
   return race;
 }
 
-/** Grid spot `i`: two rows of two, just behind the start/finish line (sample 0). */
+/** Grid spot `i`: two rows of two, just behind the start/finish line (sample 0).
+ * Rows are 48 px apart — more than a car length — so neighbouring cars never
+ * start overlapped (car-car collision would shove them apart on lap 1). */
 function gridSpot(track, i) {
   const row = Math.floor(i / 2);
   const col = i % 2;
-  const back = 26 + row * 34;
+  const back = 26 + row * 48;
   const index = (track.count - back + track.count) % track.count;
   const p = track.points[index];
   const h = track.headings[index];
@@ -78,13 +81,14 @@ export function resetGrid(race) {
 export function startCountdown(race) {
   resetGrid(race);
   race.phase = PHASE_COUNTDOWN;
-  race.countdown = 3.6;
+  race.countdown = 3;
   race.raceTime = 0;
   race.lapStartTime = 0;
   race.lapTimes = [];
   race.bestLap = 0;
   race.results = [];
   race.message = '';
+  race.wrongWayTime = 0;
 }
 
 function updateProgress(car, track, prevIndex) {
@@ -153,6 +157,24 @@ export function stepRace(race, playerDrive, dt) {
   if (race.messageTime > 0) race.messageTime -= dt;
   advanceCars(race, playerDrive, dt);
 
+  // Wrong-way warning: far behind the start line on lap 1, or reversing for a
+  // while. (Reversing briefly to escape a wall scrape is fine — the timer only
+  // fires after sustained reversing.)
+  const pv = race.player;
+  const vForward = pv.vx * Math.cos(pv.angle) + pv.vy * Math.sin(pv.angle);
+  if (!pv.finished && pv.lap === 1 && pv.progress < -60) {
+    race.message = 'WRONG WAY!';
+    race.messageTime = 0.5;
+  } else if (!pv.finished && vForward < -40) {
+    race.wrongWayTime += dt;
+    if (race.wrongWayTime > 1.2) {
+      race.message = 'WRONG WAY!';
+      race.messageTime = 0.5;
+    }
+  } else {
+    race.wrongWayTime = 0;
+  }
+
   // Player finished: let the rivals race on to the line (fast-forwarded, no rendering)
   // so the results table shows real finish times instead of DNFs, then freeze the race.
   if (race.player.finished && race.phase === PHASE_RACE) {
@@ -190,11 +212,16 @@ export function stepRace(race, playerDrive, dt) {
   return events;
 }
 
-/** One fixed step for every unfinished car: drive, physics, lap counting, sparks, skids. */
+/** One fixed step for every car: drive, physics, lap counting, sparks, skids.
+ * Finished cars keep circulating on a cooldown lap (AI-driven, capped speed) so
+ * they clear the finish line instead of parking on it and blocking rivals. */
 function advanceCars(race, playerDrive, dt) {
   for (const car of race.cars) {
-    if (car.finished) continue;
-    const drive = car.isPlayer ? playerDrive : driveAI(car, race.track, race.player.progress);
+    const drive = car.finished
+      ? driveAI(car, race.track, null)
+      : car.isPlayer
+        ? playerDrive
+        : driveAI(car, race.track, race.player.progress);
     const lapBefore = car.lap;
     const prevIndex = car.nearIndex;
     const result = stepCar(car, drive, race.track, dt);
@@ -204,6 +231,7 @@ function advanceCars(race, playerDrive, dt) {
       addSkid(race, car);
       if (Math.random() < 0.3) burst(race, car.x, car.y, '#cfd6dd', 1, 40);
     }
+    if (car.finished) continue;
     // Lap completed?
     const lapNow = Math.floor(car.progress / race.track.count) + 1;
     if (car.isPlayer && lapNow > lapBefore && car.progress >= 0) {
@@ -214,6 +242,7 @@ function advanceCars(race, playerDrive, dt) {
       if (lapNow > TOTAL_LAPS) {
         car.finished = true;
         car.finishTime = race.raceTime;
+        car.topSpeed *= 0.45;
       } else if (lapNow === TOTAL_LAPS) {
         race.message = 'FINAL LAP';
         race.messageTime = 2;
@@ -225,6 +254,39 @@ function advanceCars(race, playerDrive, dt) {
     if (!car.isPlayer && car.progress >= TOTAL_LAPS * race.track.count && !car.finished) {
       car.finished = true;
       car.finishTime = race.raceTime;
+      car.topSpeed *= 0.45;
+    }
+  }
+
+  // Car-car collision: overlapping cars are pushed apart and trade a little speed
+  // along the impact normal. Finished cars still count — they keep circulating on
+  // a cooldown lap, so an unfinished car must be deflected around them, not pass
+  // through. (Skipping finished cars let rivals overlap them at the line.)
+  const MIN_DIST = 44;
+  for (let i = 0; i < race.cars.length; i += 1) {
+    for (let j = i + 1; j < race.cars.length; j += 1) {
+      const a = race.cars[i];
+      const b = race.cars[j];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const d = Math.hypot(dx, dy);
+      if (d >= MIN_DIST || d === 0) continue;
+      const nx = dx / d;
+      const ny = dy / d;
+      const push = (MIN_DIST - d) / 2;
+      a.x -= nx * push;
+      a.y -= ny * push;
+      b.x += nx * push;
+      b.y += ny * push;
+      const rel = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
+      if (rel < 0) {
+        const impulse = -rel * 0.6;
+        a.vx -= nx * impulse;
+        a.vy -= ny * impulse;
+        b.vx += nx * impulse;
+        b.vy += ny * impulse;
+        burst(race, (a.x + b.x) / 2, (a.y + b.y) / 2, '#ffd76a', 4, 90);
+      }
     }
   }
 }
