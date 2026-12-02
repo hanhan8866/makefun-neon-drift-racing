@@ -51,14 +51,27 @@ export function stepCar(car, drive, track, dt) {
   car.offTrack = Math.abs(near.signed) > track.halfWidth - 6;
 
   // Steering: authority grows with speed, fades near top speed; reversing flips it.
+  // The crawl floor keeps the car steerable while scraping a wall at low speed —
+  // it keys on total speed, not forward speed (which is ~0 when the car slides
+  // sideways along a wall). A car at a dead stop with no drive input still cannot
+  // rotate in place, but one trying to drive (throttle/brake held) can turn as it
+  // pulls away, so a pinned car is never left with a dead steering wheel.
   const speedAbs = Math.abs(vForward);
-  const steerAuthority = Math.min(1, speedAbs / 140) * (1 - 0.42 * Math.min(1, speedAbs / car.topSpeed));
-  const turnRate = drive.steer * CAR.steerRate * steerAuthority * (vForward < -5 ? -1 : 1);
+  const driving = car.speed >= 1 || drive.throttle > 0 || drive.brake;
+  const crawl = driving ? Math.max(0.35, Math.min(1, car.speed / 140)) : 0;
+  const steerAuthority =
+    crawl * (1 - 0.42 * Math.min(1, speedAbs / car.topSpeed));
+
+  // Drifting: hard lock at speed breaks the rear loose — less grip, more slide,
+  // skid marks. The window is wide enough to use (moderate lock, moderate speed).
+  // Note there is deliberately NO extra steering while drifting: the old 1.3x
+  // boost spun the car into the wall instead of letting it hold a slide.
+  car.drifting = Math.abs(drive.steer) > 0.6 && speedAbs > 240 && !car.offTrack;
+  const grip = car.offTrack ? CAR.gripGrass : car.drifting ? CAR.gripDrift : CAR.gripRoad;
+  const turnRate =
+    drive.steer * CAR.steerRate * steerAuthority * (vForward < -5 ? -1 : 1);
   car.angle += turnRate * dt;
 
-  // Drifting: hard lock at speed breaks the rear loose — less grip, more slide, skid marks.
-  car.drifting = Math.abs(drive.steer) > 0.75 && speedAbs > 300 && !car.offTrack;
-  const grip = car.offTrack ? CAR.gripGrass : car.drifting ? CAR.gripDrift : CAR.gripRoad;
   vLat *= Math.exp(-grip * dt);
 
   // Engine / brake / reverse, weaker on grass.
@@ -96,10 +109,14 @@ export function stepCar(car, drive, track, dt) {
   car.y += car.vy * dt;
 
   // Track edge: push back inside, kill the outward velocity, lose speed, spark.
+  // The wall sits at the outer edge of the runoff ring (halfWidth + 8), not on the
+  // asphalt: the band between the asphalt edge (halfWidth - 6, where off-track
+  // starts) and the wall is real grass/runoff that slows the car, as the README
+  // claims. The old clamp (halfWidth - 13) made off-track unreachable.
   let wall = false;
   const edge = track.signedDistance(car.x, car.y, car.nearIndex);
   car.nearIndex = edge.index;
-  const limit = track.halfWidth - 13;
+  const limit = track.halfWidth + 8;
   if (Math.abs(edge.signed) > limit) {
     const over = Math.abs(edge.signed) - limit;
     const side = Math.sign(edge.signed);
@@ -113,8 +130,15 @@ export function stepCar(car, drive, track, dt) {
       car.vx -= nx * outward * 1.4;
       car.vy -= ny * outward * 1.4;
     }
-    car.vx *= 0.82;
-    car.vy *= 0.82;
+    // Slide along the wall instead of grinding to a halt: keep the tangential
+    // speed, scrub only the into-wall component. (The old code damped the whole
+    // velocity by 0.82 every wall frame, so a car pushed into the wall slowed to
+    // ~0 and — with steering proportional to speed — could never turn out.)
+    const vN = car.vx * nx + car.vy * ny;
+    const vTx = car.vx - nx * vN;
+    const vTy = car.vy - ny * vN;
+    car.vx = vTx * 0.995 + nx * vN * 0.5;
+    car.vy = vTy * 0.995 + ny * vN * 0.5;
     wall = true;
   }
   car.wallHit = wall;
