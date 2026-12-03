@@ -51,16 +51,16 @@ export function stepCar(car, drive, track, dt) {
   car.offTrack = Math.abs(near.signed) > track.halfWidth - 6;
 
   // Steering: authority grows with speed, fades near top speed; reversing flips it.
-  // The crawl floor keeps the car steerable while scraping a wall at low speed —
-  // it keys on total speed, not forward speed (which is ~0 when the car slides
-  // sideways along a wall). A car at a dead stop with no drive input still cannot
-  // rotate in place, but one trying to drive (throttle/brake held) can turn as it
-  // pulls away, so a pinned car is never left with a dead steering wheel.
+  // The crawl floor keeps the car steerable at low speed, so a pinned car is never
+  // left with a dead steering wheel. A car at a dead stop with no drive input still
+  // cannot rotate in place.
   const speedAbs = Math.abs(vForward);
   const driving = car.speed >= 1 || drive.throttle > 0 || drive.brake;
   const crawl = driving ? Math.max(0.35, Math.min(1, car.speed / 140)) : 0;
-  const steerAuthority =
-    crawl * (1 - 0.42 * Math.min(1, speedAbs / car.topSpeed));
+  let steerAuthority = crawl * (1 - 0.42 * Math.min(1, speedAbs / car.topSpeed));
+  // While the car is scraping the wall, the driver's steering barely rotates it,
+  // so full lock cannot spin it a full 360 deg while pinned.
+  if (car.wallHit) steerAuthority *= 0.2;
 
   // Drifting: hard lock at speed breaks the rear loose — less grip, more slide,
   // skid marks. The window is wide enough to use (moderate lock, moderate speed).
@@ -71,6 +71,24 @@ export function stepCar(car, drive, track, dt) {
   const turnRate =
     drive.steer * CAR.steerRate * steerAuthority * (vForward < -5 ? -1 : 1);
   car.angle += turnRate * dt;
+
+  // Wall guidance: while the car touches the wall, the wall itself turns it to
+  // face along the track (the forward tangent). A car that pins pointing ~100-150
+  // deg off the direction of travel cannot slide out on its own — grip forces its
+  // velocity to follow its heading, so merely damping steering leaves it creeping
+  // backwards along the wall (or frozen). The guidance is proportional (fast when
+  // far off, gentle near alignment, capped at ~86 deg/s) and only acts while the
+  // car touches the wall, so normal driving, drifting and the autopilot are
+  // unaffected. It also holds the heading near the tangent, so a held full lock
+  // cannot spin the car past alignment into a 360.
+  if (car.wallHit) {
+    const tangent = track.headings[car.nearIndex];
+    let rel = car.angle - tangent;
+    while (rel > Math.PI) rel -= 2 * Math.PI;
+    while (rel < -Math.PI) rel += 2 * Math.PI;
+    const alignRate = Math.max(-1.5, Math.min(1.5, -rel * 3));
+    car.angle += alignRate * dt;
+  }
 
   vLat *= Math.exp(-grip * dt);
 
